@@ -1,0 +1,11 @@
+.git
+.github
+deploy
+README.md
+Makefile
+*.md
+.gitignore
+.dockerignore
+.DS_Store
+*.log
+.env

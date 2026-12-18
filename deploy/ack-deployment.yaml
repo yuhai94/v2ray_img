@@ -1,0 +1,114 @@
+# 在 ACK / ASK(ECI) 上部署 v2ray 的示例
+# 使用前请修改：
+#   - image 中的 registry / namespace / tag
+#   - v2ray-config Secret 中的 UUID 等占位内容（生产环境建议用 kubectl create secret 创建）
+# 若使用 ASK 或 ACK 的 ECI 虚拟节点，可能还需要设置 nodeSelector/tolerations，请按集群实际配置调整。
+apiVersion: v1
+kind: Secret
+metadata:
+  name: v2ray-config
+type: Opaque
+stringData:
+  config.json: |
+    {
+      "log": { "loglevel": "warning" },
+      "inbounds": [
+        {
+          "tag": "vmess-in",
+          "listen": "0.0.0.0",
+          "port": 10086,
+          "protocol": "vmess",
+          "settings": {
+            "clients": [
+              { "id": "00000000-0000-0000-0000-000000000000", "alterId": 0, "level": 0 }
+            ]
+          },
+          "streamSettings": { "network": "tcp", "security": "none" }
+        }
+      ],
+      "outbounds": [
+        { "tag": "direct", "protocol": "freedom", "settings": {} }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: v2ray
+  labels:
+    app: v2ray
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: v2ray
+  template:
+    metadata:
+      labels:
+        app: v2ray
+    spec:
+      # 如使用 ASK / ECI 虚拟节点，按需取消注释：
+      # nodeSelector:
+      #   type: virtual-kubelet
+      # tolerations:
+      #   - key: virtual-kubelet.io/provider
+      #     operator: Equal
+      #     value: alibaba
+      #     effect: NoSchedule
+      containers:
+        - name: v2ray
+          image: registry.cn-hangzhou.aliyuncs.com/your-namespace/v2ray:v5.53.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: vmess
+              containerPort: 10086
+              protocol: TCP
+          env:
+            - name: TZ
+              value: Asia/Shanghai
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+          readinessProbe:
+            tcpSocket:
+              port: 10086
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 10086
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/v2ray
+              readOnly: true
+      volumes:
+        - name: config
+          secret:
+            secretName: v2ray-config
+            defaultMode: 0400
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: v2ray
+  labels:
+    app: v2ray
+spec:
+  type: LoadBalancer
+  selector:
+    app: v2ray
+  ports:
+    - name: vmess
+      port: 10086
+      targetPort: 10086
+      protocol: TCP
