@@ -29,17 +29,31 @@ fi
 
 decode_config() {
   value="$1"
-  first_char="$(printf '%s' "$value" | sed 's/^[[:space:]]*//' | cut -c1)"
+  # First non-whitespace character decides the format. Base64 never contains '{',
+  # so JSON starting with '{' (even with leading newlines/spaces) is unambiguous.
+  first_char="$(printf '%s' "$value" | tr -d '[:space:]' | cut -c1)"
   if [ "$first_char" = "{" ]; then
     printf '%s' "$value"
     return 0
   fi
-  if decoded="$(printf '%s' "$value" | base64 -d 2>/dev/null)" && [ -n "$decoded" ]; then
-    printf '%s' "$decoded"
-    return 0
+
+  compact="$(printf '%s' "$value" | tr -d '[:space:]')"
+  case "$compact" in
+    ""|*[!A-Za-z0-9+/=]*)
+      log "ERROR: V2RAY_CONFIG is neither JSON nor valid base64"
+      return 1
+      ;;
+  esac
+  if ! decoded="$(printf '%s' "$compact" | base64 -d 2>/dev/null)"; then
+    log "ERROR: V2RAY_CONFIG is not valid base64"
+    return 1
   fi
-  log "ERROR: V2RAY_CONFIG is neither JSON nor valid base64"
-  return 1
+  decoded_first="$(printf '%s' "$decoded" | tr -d '[:space:]' | cut -c1)"
+  if [ "$decoded_first" != "{" ]; then
+    log "ERROR: base64-decoded V2RAY_CONFIG does not look like a JSON object"
+    return 1
+  fi
+  printf '%s' "$decoded"
 }
 
 if [ -n "${V2RAY_CONFIG:-}" ]; then
